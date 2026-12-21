@@ -1,0 +1,1313 @@
+$ErrorActionPreference = "Stop"
+
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+
+$desktop = [Environment]::GetFolderPath("Desktop")
+$folder = Join-Path $desktop "MineConnect"
+$source = Join-Path $folder "MineConnect.cs"
+$exe = Join-Path $folder "MineConnect.exe"
+
+try {
+
+    Clear-Host
+
+    Write-Host ""
+    Write-Host "========================================" -ForegroundColor Cyan
+    Write-Host "       MINECONNECT BUILDER 1.0          " -ForegroundColor Cyan
+    Write-Host "========================================" -ForegroundColor Cyan
+    Write-Host ""
+
+    Write-Host "[1/4] Создание папки..." -ForegroundColor Yellow
+
+    New-Item -ItemType Directory `
+        -Path $folder -Force | Out-Null
+
+    $compiler = Join-Path $env:WINDIR `
+        "Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+
+    if (!(Test-Path $compiler)) {
+        $compiler = Join-Path $env:WINDIR `
+            "Microsoft.NET\Framework\v4.0.30319\csc.exe"
+    }
+
+    if (!(Test-Path $compiler)) {
+        throw "Не найден встроенный компилятор .NET Framework."
+    }
+
+    Write-Host "[2/4] Создание приложения..." -ForegroundColor Yellow
+
+    $code = @'
+using System;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Net.Security;
+using System.Drawing;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using System.Security.Authentication;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Collections.Generic;
+
+namespace MineConnect
+{
+    static class Program
+    {
+        [STAThread]
+        static void Main()
+        {
+            Application.EnableVisualStyles();
+
+            Application.SetCompatibleTextRenderingDefault(false);
+
+            Application.Run(new MainWindow());
+        }
+    }
+
+    public class MainWindow : Form
+    {
+        Color bg = Color.FromArgb(14, 16, 25);
+        Color card = Color.FromArgb(25, 28, 42);
+        Color input = Color.FromArgb(37, 41, 59);
+        Color accent = Color.FromArgb(116, 87, 255);
+        Color green = Color.FromArgb(62, 223, 155);
+        Color muted = Color.FromArgb(160, 167, 195);
+        Color red = Color.FromArgb(235, 79, 103);
+
+        TextBox ip;
+        TextBox port;
+        TextBox invite;
+        TextBox result;
+
+        RichTextBox logs;
+
+        Label status;
+
+        Button create;
+        Button join;
+        Button stop;
+        Button detect;
+
+        Tunnel tunnel;
+
+        public MainWindow()
+        {
+            Text = "MineConnect  |  Minecraft Java";
+            ClientSize = new Size(800, 650);
+            BackColor = bg;
+            ForeColor = Color.White;
+
+            StartPosition = FormStartPosition.CenterScreen;
+            FormBorderStyle = FormBorderStyle.FixedSingle;
+
+            MaximizeBox = false;
+
+            Font = new Font("Segoe UI", 10);
+
+            BuildUI();
+
+            Log("MineConnect запущен.");
+            Log("Выберите создание комнаты или подключение.");
+
+            FormClosing += delegate
+            {
+                if (tunnel != null)
+                    tunnel.Stop();
+            };
+        }
+
+        Label AddLabel(
+            string text,
+            int x,
+            int y,
+            int w,
+            int h,
+            float size,
+            Color color,
+            bool bold)
+        {
+            Label l = new Label();
+
+            l.Text = text;
+
+            l.SetBounds(x, y, w, h);
+
+            l.ForeColor = color;
+
+            l.BackColor = Color.Transparent;
+
+            l.Font = new Font(
+                "Segoe UI",
+                size,
+                bold ? FontStyle.Bold : FontStyle.Regular
+            );
+
+            Controls.Add(l);
+
+            return l;
+        }
+
+        TextBox AddBox(
+            int x,
+            int y,
+            int width)
+        {
+            TextBox t = new TextBox();
+
+            t.SetBounds(x, y, width, 32);
+
+            t.BackColor = input;
+            t.ForeColor = Color.White;
+
+            t.BorderStyle = BorderStyle.FixedSingle;
+
+            t.Font = new Font("Segoe UI", 11);
+
+            Controls.Add(t);
+
+            return t;
+        }
+
+        Button AddButton(
+            string text,
+            int x,
+            int y,
+            int w,
+            int h,
+            Color color)
+        {
+            Button b = new Button();
+
+            b.Text = text;
+
+            b.SetBounds(x, y, w, h);
+
+            b.BackColor = color;
+            b.ForeColor = Color.White;
+
+            b.FlatStyle = FlatStyle.Flat;
+
+            b.FlatAppearance.BorderSize = 0;
+
+            b.Font = new Font(
+                "Segoe UI",
+                10,
+                FontStyle.Bold
+            );
+
+            b.Cursor = Cursors.Hand;
+
+            b.UseVisualStyleBackColor = false;
+
+            Controls.Add(b);
+
+            return b;
+        }
+
+        void BuildUI()
+        {
+            AddLabel(
+                "MINECONNECT",
+                30, 20, 430, 48,
+                25, Color.White, true
+            );
+
+            AddLabel(
+                "MINECRAFT JAVA EDITION",
+                34, 70, 400, 25,
+                10, muted, false
+            );
+
+            status = AddLabel(
+                "● Отключено",
+                425, 28, 345, 35,
+                12, muted, true
+            );
+
+            status.TextAlign =
+                ContentAlignment.MiddleRight;
+
+            AddLabel(
+                "Создать комнату",
+                30, 112, 350, 35,
+                16, Color.White, true
+            );
+
+            AddLabel(
+                "Ваш внешний IPv4",
+                32, 156, 300, 25,
+                10, muted, false
+            );
+
+            ip = AddBox(32, 184, 224);
+
+            detect = AddButton(
+                "Узнать IP",
+                265, 181, 112, 35,
+                input
+            );
+
+            detect.Click += async delegate
+            {
+                await DetectIP();
+            };
+
+            AddLabel(
+                "Порт Minecraft",
+                32, 230, 190, 28,
+                10, muted, false
+            );
+
+            port = AddBox(235, 228, 142);
+
+            port.Text = "25565";
+
+            create = AddButton(
+                "Создать комнату",
+                32, 276, 345, 46,
+                accent
+            );
+
+            create.Click += delegate
+            {
+                StartHost();
+            };
+
+            AddLabel(
+                "Подключиться",
+                420, 112, 350, 35,
+                16, Color.White, true
+            );
+
+            AddLabel(
+                "Приглашение друга",
+                422, 156, 340, 25,
+                10, muted, false
+            );
+
+            invite = AddBox(422, 184, 345);
+
+            Button paste = AddButton(
+                "Вставить из буфера",
+                422, 225, 345, 35,
+                input
+            );
+
+            paste.Click += delegate
+            {
+                try
+                {
+                    if (!invite.ReadOnly &&
+                        Clipboard.ContainsText())
+                    {
+                        invite.Text =
+                            Clipboard.GetText().Trim();
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Log(ex.Message);
+                }
+            };
+
+            join = AddButton(
+                "Подключиться",
+                422, 276, 345, 46,
+                accent
+            );
+
+            join.Click += delegate
+            {
+                StartClient();
+            };
+
+            AddLabel(
+                "Приглашение или адрес Minecraft",
+                30, 347, 720, 30,
+                12, Color.White, true
+            );
+
+            result = AddBox(32, 387, 563);
+
+            result.ReadOnly = true;
+
+            Button copy = AddButton(
+                "Копировать",
+                607, 383, 160, 39,
+                accent
+            );
+
+            copy.Click += delegate
+            {
+                try
+                {
+                    if (result.Text.Length > 0)
+                    {
+                        Clipboard.SetText(result.Text);
+
+                        Log("Скопировано в буфер обмена.");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Log(ex.Message);
+                }
+            };
+
+            AddLabel(
+                "Журнал событий",
+                30, 438, 400, 30,
+                11, Color.White, true
+            );
+
+            logs = new RichTextBox();
+
+            logs.SetBounds(32, 474, 735, 100);
+
+            logs.BackColor = card;
+            logs.ForeColor = green;
+
+            logs.BorderStyle = BorderStyle.None;
+
+            logs.ReadOnly = true;
+
+            logs.Font = new Font("Consolas", 9);
+
+            Controls.Add(logs);
+
+            AddLabel(
+                "MineConnect 1.0   |   TLS 1.2   |   Windows",
+                30, 601, 500, 30,
+                9, muted, false
+            );
+
+            stop = AddButton(
+                "Отключиться",
+                560, 590, 207, 43,
+                red
+            );
+
+            stop.Enabled = false;
+
+            stop.Click += delegate
+            {
+                Disconnect();
+            };
+        }
+
+        async Task DetectIP()
+        {
+            detect.Enabled = false;
+
+            Log("Определение внешнего IP...");
+
+            try
+            {
+                string address = await Task.Run(
+                    delegate
+                    {
+                        HttpWebRequest request =
+                            (HttpWebRequest)
+                            WebRequest.Create(
+                                "https://api.ipify.org"
+                            );
+
+                        request.Timeout = 8000;
+                        request.ReadWriteTimeout = 8000;
+
+                        using (WebResponse response =
+                            request.GetResponse())
+                        using (StreamReader reader =
+                            new StreamReader(
+                                response.GetResponseStream()))
+                        {
+                            return reader.ReadToEnd().Trim();
+                        }
+                    }
+                );
+
+                IPAddress parsed;
+
+                if (!IPAddress.TryParse(address, out parsed)
+                    || parsed.AddressFamily !=
+                       AddressFamily.InterNetwork)
+                {
+                    throw new Exception(
+                        "IPv4 не определён."
+                    );
+                }
+
+                ip.Text = parsed.ToString();
+
+                Log("Внешний IP определён.");
+            }
+            catch (Exception ex)
+            {
+                Log("Введите IP вручную: " + ex.Message);
+            }
+            finally
+            {
+                detect.Enabled = tunnel == null;
+            }
+        }
+
+        void Log(string message)
+        {
+            if (IsDisposed || Disposing)
+                return;
+
+            if (InvokeRequired)
+            {
+                try
+                {
+                    BeginInvoke(
+                        new Action<string>(Log),
+                        message
+                    );
+                }
+                catch
+                {
+                }
+
+                return;
+            }
+
+            if (logs.TextLength > 30000)
+                logs.Clear();
+
+            logs.AppendText(
+                "[" +
+                DateTime.Now.ToString("HH:mm:ss") +
+                "] " +
+                message +
+                Environment.NewLine
+            );
+
+            logs.ScrollToCaret();
+        }
+
+        void SetRunning(bool running)
+        {
+            create.Enabled = !running;
+            join.Enabled = !running;
+            detect.Enabled = !running;
+
+            stop.Enabled = running;
+
+            ip.ReadOnly = running;
+            port.ReadOnly = running;
+            invite.ReadOnly = running;
+        }
+
+        void SetStatus(string text, Color color)
+        {
+            status.Text = "● " + text;
+            status.ForeColor = color;
+        }
+
+        void StartHost()
+        {
+            if (tunnel != null)
+                return;
+
+            IPAddress address;
+
+            int minecraftPort;
+
+            if (!IPAddress.TryParse(
+                    ip.Text.Trim(),
+                    out address)
+                || address.AddressFamily !=
+                   AddressFamily.InterNetwork)
+            {
+                Log("Нажмите кнопку «Узнать IP».");
+
+                return;
+            }
+
+            if (!int.TryParse(
+                    port.Text.Trim(),
+                    out minecraftPort)
+                || minecraftPort < 1
+                || minecraftPort > 65535
+                || minecraftPort == 25566)
+            {
+                Log("Укажите правильный порт Minecraft.");
+
+                return;
+            }
+
+            try
+            {
+                tunnel = new Tunnel(Log);
+
+                result.Text = tunnel.StartHost(
+                    address,
+                    minecraftPort
+                );
+
+                SetRunning(true);
+
+                SetStatus("Ожидание друга", green);
+
+                Log("Комната создана.");
+                Log("Отправьте приглашение другу.");
+                Log("Входящий TCP-порт: 25566.");
+            }
+            catch (Exception ex)
+            {
+                Log("Ошибка: " + ex.Message);
+
+                Disconnect();
+            }
+        }
+
+        void StartClient()
+        {
+            if (tunnel != null)
+                return;
+
+            try
+            {
+                tunnel = new Tunnel(Log);
+
+                tunnel.StartClient(
+                    invite.Text.Trim()
+                );
+
+                result.Text = "127.0.0.1:25567";
+
+                SetRunning(true);
+
+                SetStatus("Туннель готов", green);
+
+                Log("Адрес добавляется в Minecraft.");
+                Log("Вход в игру запустит соединение.");
+            }
+            catch (Exception ex)
+            {
+                Log("Ошибка: " + ex.Message);
+
+                Disconnect();
+            }
+        }
+
+        void Disconnect()
+        {
+            if (tunnel != null)
+            {
+                tunnel.Stop();
+                tunnel = null;
+            }
+
+            result.Clear();
+
+            SetRunning(false);
+
+            SetStatus("Отключено", muted);
+
+            Log("Сеанс завершён.");
+        }
+    }
+
+    public class Tunnel
+    {
+        const int HostPort = 25566;
+        const int LocalPort = 25567;
+
+        readonly Action<string> log;
+
+        readonly object sync = new object();
+
+        readonly List<TcpClient> sockets =
+            new List<TcpClient>();
+
+        readonly SemaphoreSlim slots =
+            new SemaphoreSlim(8, 8);
+
+        volatile bool stopped;
+
+        TcpListener listener;
+
+        X509Certificate2 cert;
+
+        byte[] secret;
+        byte[] fingerprint;
+
+        IPAddress remote;
+
+        int minecraftPort;
+
+        public Tunnel(Action<string> logger)
+        {
+            log = logger;
+        }
+
+        public string StartHost(
+            IPAddress address,
+            int port)
+        {
+            minecraftPort = port;
+
+            secret = new byte[32];
+
+            using (RandomNumberGenerator rng =
+                RandomNumberGenerator.Create())
+            {
+                rng.GetBytes(secret);
+            }
+
+            using (RSA rsa = new RSACng(2048))
+            {
+                CertificateRequest request =
+                    new CertificateRequest(
+                        "CN=MineConnect",
+                        rsa,
+                        HashAlgorithmName.SHA256,
+                        RSASignaturePadding.Pkcs1
+                    );
+
+                cert = request.CreateSelfSigned(
+                    DateTimeOffset.UtcNow.AddMinutes(-5),
+                    DateTimeOffset.UtcNow.AddDays(30)
+                );
+            }
+
+            using (SHA256 hash = SHA256.Create())
+            {
+                fingerprint =
+                    hash.ComputeHash(cert.RawData);
+            }
+
+            byte[] data = new byte[68];
+
+            Buffer.BlockCopy(
+                address.GetAddressBytes(),
+                0, data, 0, 4
+            );
+
+            Buffer.BlockCopy(
+                fingerprint,
+                0, data, 4, 32
+            );
+
+            Buffer.BlockCopy(
+                secret,
+                0, data, 36, 32
+            );
+
+            listener = new TcpListener(
+                IPAddress.Any,
+                HostPort
+            );
+
+            listener.Start(16);
+
+            Task.Run(
+                delegate
+                {
+                    return AcceptLoop(true);
+                }
+            );
+
+            return "MC1-" +
+                Convert.ToBase64String(data);
+        }
+
+        public void StartClient(string invitation)
+        {
+            if (!invitation.StartsWith(
+                    "MC1-",
+                    StringComparison.Ordinal)
+                || invitation.Length > 150)
+            {
+                throw new Exception(
+                    "Неверное приглашение."
+                );
+            }
+
+            byte[] data =
+                Convert.FromBase64String(
+                    invitation.Substring(4)
+                );
+
+            if (data.Length != 68)
+            {
+                throw new Exception(
+                    "Повреждённое приглашение."
+                );
+            }
+
+            byte[] address = new byte[4];
+
+            fingerprint = new byte[32];
+
+            secret = new byte[32];
+
+            Buffer.BlockCopy(
+                data, 0, address, 0, 4
+            );
+
+            Buffer.BlockCopy(
+                data, 4, fingerprint, 0, 32
+            );
+
+            Buffer.BlockCopy(
+                data, 36, secret, 0, 32
+            );
+
+            remote = new IPAddress(address);
+
+            listener = new TcpListener(
+                IPAddress.Loopback,
+                LocalPort
+            );
+
+            listener.Start(16);
+
+            Task.Run(
+                delegate
+                {
+                    return AcceptLoop(false);
+                }
+            );
+        }
+
+        async Task AcceptLoop(bool host)
+        {
+            List<Task> tasks = new List<Task>();
+
+            try
+            {
+                while (!stopped)
+                {
+                    TcpClient client =
+                        await listener.AcceptTcpClientAsync();
+
+                    if (!slots.Wait(0))
+                    {
+                        client.Close();
+                        continue;
+                    }
+
+                    if (!Register(client))
+                    {
+                        slots.Release();
+                        break;
+                    }
+
+                    tasks.RemoveAll(
+                        delegate(Task task)
+                        {
+                            return task.IsCompleted;
+                        }
+                    );
+
+                    tasks.Add(
+                        Process(client, host)
+                    );
+                }
+            }
+            catch (Exception ex)
+            {
+                if (!stopped)
+                    log("Ошибка сети: " + ex.Message);
+            }
+            finally
+            {
+                try
+                {
+                    await Task.WhenAll(tasks);
+                }
+                catch
+                {
+                }
+
+                if (cert != null)
+                    cert.Dispose();
+
+                if (secret != null)
+                    Array.Clear(
+                        secret,
+                        0,
+                        secret.Length
+                    );
+            }
+        }
+
+        bool Register(TcpClient client)
+        {
+            lock (sync)
+            {
+                if (stopped)
+                {
+                    client.Close();
+                    return false;
+                }
+
+                sockets.Add(client);
+
+                return true;
+            }
+        }
+
+        void Unregister(TcpClient client)
+        {
+            lock (sync)
+            {
+                sockets.Remove(client);
+            }
+
+            try
+            {
+                client.Close();
+            }
+            catch
+            {
+            }
+        }
+
+        async Task Process(
+            TcpClient first,
+            bool host)
+        {
+            TcpClient second = new TcpClient();
+
+            try
+            {
+                if (!Register(second))
+                    return;
+
+                Configure(first);
+                Configure(second);
+
+                using (CancellationTokenSource timeout =
+                    new CancellationTokenSource())
+                using (CancellationTokenRegistration reg =
+                    timeout.Token.Register(
+                        delegate
+                        {
+                            try
+                            {
+                                first.Close();
+                                second.Close();
+                            }
+                            catch
+                            {
+                            }
+                        }
+                    ))
+                {
+                    timeout.CancelAfter(15000);
+
+                    if (host)
+                    {
+                        await ProcessHost(
+                            first,
+                            second,
+                            timeout
+                        );
+                    }
+                    else
+                    {
+                        await ProcessClient(
+                            first,
+                            second,
+                            timeout
+                        );
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                if (!stopped)
+                {
+                    log(
+                        "Соединение закрыто: " +
+                        ex.Message
+                    );
+                }
+            }
+            finally
+            {
+                Unregister(first);
+                Unregister(second);
+
+                slots.Release();
+            }
+        }
+
+        async Task ProcessHost(
+            TcpClient incoming,
+            TcpClient minecraft,
+            CancellationTokenSource timeout)
+        {
+            using (SslStream tls =
+                new SslStream(
+                    incoming.GetStream(),
+                    false))
+            {
+                await tls.AuthenticateAsServerAsync(
+                    cert,
+                    false,
+                    SslProtocols.Tls12,
+                    false
+                );
+
+                byte[] received = new byte[32];
+
+                await ReadFull(tls, received);
+
+                bool valid = Equal(
+                    received,
+                    secret
+                );
+
+                Array.Clear(
+                    received,
+                    0,
+                    received.Length
+                );
+
+                if (!valid)
+                {
+                    await tls.WriteAsync(
+                        new byte[] { 0 }, 0, 1
+                    );
+
+                    log("Неверный ключ приглашения.");
+
+                    return;
+                }
+
+                try
+                {
+                    await minecraft.ConnectAsync(
+                        IPAddress.Loopback,
+                        minecraftPort
+                    );
+                }
+                catch (SocketException)
+                {
+                    await tls.WriteAsync(
+                        new byte[] { 2 }, 0, 1
+                    );
+
+                    log("Мир Minecraft недоступен.");
+
+                    return;
+                }
+
+                await tls.WriteAsync(
+                    new byte[] { 1 }, 0, 1
+                );
+
+                timeout.CancelAfter(
+                    Timeout.Infinite
+                );
+
+                log("Защищённое соединение открыто.");
+
+                await Bridge(
+                    tls,
+                    minecraft.GetStream()
+                );
+
+                log("Соединение завершено.");
+            }
+        }
+
+        async Task ProcessClient(
+            TcpClient minecraft,
+            TcpClient server,
+            CancellationTokenSource timeout)
+        {
+            log("Подключение к другу...");
+
+            await server.ConnectAsync(
+                remote,
+                HostPort
+            );
+
+            using (SslStream tls =
+                new SslStream(
+                    server.GetStream(),
+                    false,
+                    ValidateCertificate))
+            {
+                await tls.AuthenticateAsClientAsync(
+                    "MineConnect",
+                    new X509CertificateCollection(),
+                    SslProtocols.Tls12,
+                    false
+                );
+
+                await tls.WriteAsync(
+                    secret, 0, secret.Length
+                );
+
+                byte[] answer = new byte[1];
+
+                await ReadFull(tls, answer);
+
+                if (answer[0] == 0)
+                    throw new Exception(
+                        "Неверное приглашение."
+                    );
+
+                if (answer[0] == 2)
+                    throw new Exception(
+                        "Друг не открыл мир для сети."
+                    );
+
+                if (answer[0] != 1)
+                    throw new Exception(
+                        "Неизвестный ответ хоста."
+                    );
+
+                timeout.CancelAfter(
+                    Timeout.Infinite
+                );
+
+                log("Minecraft подключён.");
+
+                await Bridge(
+                    minecraft.GetStream(),
+                    tls
+                );
+
+                log("Можно подключиться повторно.");
+            }
+        }
+
+        bool ValidateCertificate(
+            object sender,
+            X509Certificate certificate,
+            X509Chain chain,
+            SslPolicyErrors errors)
+        {
+            if (certificate == null)
+                return false;
+
+            using (SHA256 hash = SHA256.Create())
+            {
+                byte[] actual =
+                    hash.ComputeHash(
+                        certificate.GetRawCertData()
+                    );
+
+                return Equal(
+                    actual,
+                    fingerprint
+                );
+            }
+        }
+
+        static bool Equal(
+            byte[] first,
+            byte[] second)
+        {
+            if (first == null ||
+                second == null ||
+                first.Length != second.Length)
+                return false;
+
+            int difference = 0;
+
+            for (int i = 0;
+                 i < first.Length;
+                 i++)
+            {
+                difference |=
+                    first[i] ^ second[i];
+            }
+
+            return difference == 0;
+        }
+
+        static async Task ReadFull(
+            Stream stream,
+            byte[] buffer)
+        {
+            int offset = 0;
+
+            while (offset < buffer.Length)
+            {
+                int count =
+                    await stream.ReadAsync(
+                        buffer,
+                        offset,
+                        buffer.Length - offset
+                    );
+
+                if (count == 0)
+                    throw new EndOfStreamException();
+
+                offset += count;
+            }
+        }
+
+        static void Configure(
+            TcpClient client)
+        {
+            client.NoDelay = true;
+
+            client.Client.SetSocketOption(
+                SocketOptionLevel.Socket,
+                SocketOptionName.KeepAlive,
+                true
+            );
+        }
+
+        static async Task Bridge(
+            Stream first,
+            Stream second)
+        {
+            Task upload =
+                first.CopyToAsync(second, 65536);
+
+            Task download =
+                second.CopyToAsync(first, 65536);
+
+            Task completed =
+                await Task.WhenAny(
+                    upload,
+                    download
+                );
+
+            try
+            {
+                first.Close();
+            }
+            catch
+            {
+            }
+
+            try
+            {
+                second.Close();
+            }
+            catch
+            {
+            }
+
+            try
+            {
+                await Task.WhenAll(
+                    upload,
+                    download
+                );
+            }
+            catch
+            {
+            }
+
+            await completed;
+        }
+
+        public void Stop()
+        {
+            stopped = true;
+
+            try
+            {
+                if (listener != null)
+                    listener.Stop();
+            }
+            catch
+            {
+            }
+
+            lock (sync)
+            {
+                foreach (TcpClient client in sockets)
+                {
+                    try
+                    {
+                        client.Close();
+                    }
+                    catch
+                    {
+                    }
+                }
+
+                sockets.Clear();
+            }
+        }
+    }
+}
+'@
+
+    $encoding = New-Object System.Text.UTF8Encoding($true)
+
+    [System.IO.File]::WriteAllText(
+        $source,
+        $code,
+        $encoding
+    )
+
+    Write-Host "[3/4] Компиляция EXE..." -ForegroundColor Yellow
+
+    $arguments = @(
+        "/nologo",
+        "/target:winexe",
+        "/optimize+",
+        "/platform:anycpu",
+        "/codepage:65001",
+        "/reference:System.dll",
+        "/reference:System.Core.dll",
+        "/reference:System.Windows.Forms.dll",
+        "/reference:System.Drawing.dll",
+        "/out:$exe",
+        $source
+    )
+
+    & $compiler @arguments
+
+    if ($LASTEXITCODE -ne 0) {
+        throw "Компилятор обнаружил ошибку. Сохрани текст ошибки."
+    }
+
+    if (!(Test-Path $exe)) {
+        throw "EXE-файл не был создан."
+    }
+
+    Write-Host "[4/4] Проверка результата..." -ForegroundColor Yellow
+
+    $hash = (Get-FileHash `
+        -Path $exe `
+        -Algorithm SHA256).Hash
+
+    $checksum = Join-Path $folder "SHA256.txt"
+
+    Set-Content -Path $checksum `
+        -Value "$hash  MineConnect.exe" `
+        -Encoding ASCII
+
+    Write-Host ""
+    Write-Host "========================================" -ForegroundColor Green
+    Write-Host "       MINECONNECT УСПЕШНО СОЗДАН       " -ForegroundColor Green
+    Write-Host "========================================" -ForegroundColor Green
+    Write-Host ""
+    Write-Host "Программа находится здесь:" -ForegroundColor Cyan
+    Write-Host $exe -ForegroundColor White
+    Write-Host ""
+    Write-Host "Отправь другу MineConnect.exe" -ForegroundColor Green
+    Write-Host ""
+
+    Start-Process explorer.exe -ArgumentList "`"$folder`""
+
+}
+catch {
+
+    Write-Host ""
+    Write-Host "ОШИБКА СОЗДАНИЯ ПРОГРАММЫ" -ForegroundColor Red
+    Write-Host $_.Exception.Message -ForegroundColor Red
+    Write-Host ""
+
+}
+
+Read-Host "Нажми Enter для выхода"
